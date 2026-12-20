@@ -3,14 +3,14 @@ local config = require("nmpc.config")
 local mpd = require("nmpc.mpd")
 local util = require("nmpc.util")
 local song_entry = require("nmpc.song_entry")
-local keybind    = require("nmpc.keybind")
+local keybind = require("nmpc.keybind")
 
 ---stores viewable songs in queue
----@type integer id relates to song_entry_list
+---@type { song_idx: integer, mpd_id: integer }[]
 local queue_entries = {}
 
 ---stores viewable songs in search
----@type [integer, integer] 0: idx into song_entry_list, 1: play(id, _)
+---@type integer[]
 local search_entries = {}
 
 ---stores all songs with metadata
@@ -32,7 +32,6 @@ local state = {
 -- ----- Updating Contents -----
 
 function M.init_mpd_data()
-
 	-- gets all songs, sorts, then stores
 	-- sorting helps with binary search for and song search
 	mpd.list_all(function (error, response)
@@ -56,72 +55,164 @@ function M.init_mpd_data()
 				return a.genre < b.genre
 			end)
 
-
-			mpd.list_queue(function (queue_error, queue_response)
-				vim.schedule(function ()
-					if queue_error then
-						vim.print("Init MPD failed: \n" .. queue_error)
-					end
-
-					-- search for each song + give index
-					for _, entry in ipairs(queue_response) do
-						song_entry[#song_entry+1] = util.binary_search_index(
-							all_songs_list,
-							entry.title .. " - " .. entry.artist
-						)
-					end
-
-					-- now renders human readable data
-					local display_lines = {}
-					local geometry = util.window_geometry()
-
-					local sizes = util.split_length(
-						geometry.width,
-						config.config.window_search_format.sizes
-					)
-
-					-- fails because of incorrect plugin opts
-					if sizes == nil then
-						error("'window_search_format' incorrect")
-					end
-
-					for _, entry in ipairs(queue_response) do
-						local fmt = {}
-
-						for j, header in ipairs(config.config.window_format.header) do
-							fmt[j] = util.pad_string(
-								tostring(entry[header] or ""),
-								sizes[j],
-								config.config.window_search_format.alignment[j]
-							)
-						end
-						display_lines[#display_lines+1] = table.concat(fmt, " ")
-					end
-
-					vim.bo[state.queue.buffer].modifiable = true
-					vim.api.nvim_buf_set_lines(
-						state.queue.buffer, 0, -1, false, display_lines
-					)
-					vim.bo[state.queue.buffer].modifiable = false
-				end)
-			end)
+			M.refresh_queue()
 		end)
 	end)
 end
 
+---Queue can update with new songs, needs to refresh mpd data
 function M.refresh_queue()
+	mpd.list_queue(function (queue_error, queue_response)
+		vim.schedule(function ()
+			if queue_error then
+				vim.print("Init MPD failed: \n" .. queue_error)
+			end
+
+			-- search for each song + give index
+			for _, entry in ipairs(queue_response) do
+				local song_idx = util.binary_search_index(
+					all_songs_list,
+					entry.title .. " - " .. entry.artist
+				)
+
+				queue_entries[#song_entry+1] = {
+					song_idx = song_idx, 
+					mpd_id = entry.id
+				}
+			end
+
+			-- now renders human readable data
+			local display_lines = {}
+			local geometry = util.window_geometry()
+
+			local sizes = util.split_length(
+				geometry.width,
+				config.config.window_search_format.sizes
+			)
+
+			-- fails because of incorrect plugin opts
+			if sizes == nil then
+				error("'window_search_format' incorrect")
+			end
+
+			for _, entry in ipairs(queue_response) do
+				local fmt = {}
+
+				for j, header in ipairs(config.config.window_format.header) do
+					fmt[j] = util.pad_string(
+						tostring(entry[header] or ""),
+						sizes[j],
+						config.config.window_search_format.alignment[j]
+					)
+				end
+				display_lines[#display_lines+1] = table.concat(fmt, " ")
+			end
+
+			vim.bo[state.queue.buffer].modifiable = true
+			vim.api.nvim_buf_set_lines(
+				state.queue.buffer, 0, -1, false, display_lines
+			)
+			vim.bo[state.queue.buffer].modifiable = false
+		end)
+	end)
 end
+
+
+-- ----- Search Window -----
 
 function M.update_search()
+	local s = state.search
+	if not util.valid_buffer(s.input_buffer) then
+		return
+	end
+
+	-- gets query
+	local text = vim.api.nvim_buf_get_lines(s.input_buffer, 0, 1, false)[1] or ""
+
+	if text == "" then -- query reset or empty
+		for i in #all_songs_list do
+			search_entries[#search_entries+1] = i
+		end
+	else
+		-- hasnt searched before
+		if #search_entries == 0 then
+			
+		else
+
+		end
+	end
+
+	-- gets all lines to draw
+	local display_lines = {}
+	local geometry = util.window_geometry()
+	local sizes = util.split_length(
+		geometry.width,
+		config.config.window_search_format.sizes
+	)
+	if sizes == nil then
+		error("'window_search_format' incorrect")
+	end
+
+	for i, song_index in pairs(search_entries) do
+		if i == 500 then
+			display_lines[#display_lines+1] = "..."
+			break
+		end
+
+		local fmt = {}
+		local entry = all_songs_list[song_index]
+		for j, header in ipairs(config.config.window_format.header) do
+			fmt[j] = util.pad_string(
+				tostring(entry[header] or ""),
+				sizes[j],
+				config.config.window_search_format.alignment[j]
+			)
+		end
+		display_lines[#display_lines+1] = table.concat(fmt, " ")
+	end
+
+	-- renders
+	vim.bo[s.result_buf].modifiable = true
+	vim.api.nvim_buf_set_lines(s.result_buf, 0, -1, false, display_lines)
+	vim.bo[s.result_buf].modifiable = false
 end
 
-function M.set_window_queue()
+function M.open_search_window()
+	if util.valid_window(state.search.input_window) then
+		return
+	end
+	local s = state.search
+
+	if not (util.valid_window(s.input_buffer) and util.valid_buffer(s.result_buffer)) then
+		
+	end
+
 end
 
-function M.set_window_search()
+function M.close_search_window()
+	local s = state.search
+	-- close window
+	for _, window in ipairs({s.input_window, s.result_window}) do
+		if util.valid_window(window) then
+			vim.api.nvim_win_close(window, true)
+		end
+	end
+
+	s.input_window = nil
+	s.result_window = nil
+	vim.cmd("stopinsert")
+
+	-- switch back to queue
+	if util.valid_window(state.queue.window) then
+		vim.api.nvim_set_current_win(state.queue.window)
+	end
 end
 
 -- ----- Ui State -----
+
+function M.close()
+	
+end
 
 function M.open()
 	local width  = math.floor(vim.o.columns * 0.6)

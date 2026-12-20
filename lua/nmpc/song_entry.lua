@@ -5,7 +5,7 @@
 ---@field genre string
 ---@field duration string
 ---@field file string
----@field id string
+---@field id string only if music is in queue
 ---@field search fun(self: SongEntry, query: string): boolean
 local SongEntry = {}
 
